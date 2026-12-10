@@ -34,11 +34,13 @@ Closing a session deletes its data.
 docker pull ghcr.io/xgerman/cosmos-branching/appliance@sha256:2f0a174cb6d54fbc3d7372844e571cd9fa6241b4a8a2b89ae6fc8155e069a3df
 ```
 
-**GHCR activation:** new packages default to private, even for public source
-repositories. Until the owner changes the [package visibility](https://github.com/users/xgerman/packages/container/cosmos-branching%2Fappliance/settings)
-to **Public**, GHCR pulls require authorized authentication. Making this
-repository public does not itself make the image public. Run the publishing
-workflow with `anonymous_checks=true` after that change to verify no-login use.
+**No GitHub account or registry login is required:** this distribution package
+is public. Its immutable multiarchitecture index has been verified using empty
+registry credentials. The publishing workflow defaults to anonymous consumer
+checks; require a successful run before claiming full matrix acceptance.
+If future package settings restrict downloads, inspect the
+[package visibility](https://github.com/users/xgerman/packages/container/cosmos-branching%2Fappliance/settings);
+repository visibility alone is not evidence that anonymous image pulls work.
 
 The same multiarchitecture image is also available without registry access as
 an OCI archive in the [release downloads](https://github.com/xgerman/cosmos-branching/releases/tag/appliance-1022e5b40dab).

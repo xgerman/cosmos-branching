@@ -22,11 +22,13 @@ Anonymous mode uses fresh registry credential files and never logs into GHCR.
 All four combinations, amd64/arm64 and Docker/rootful Podman, must pass before
 the final acceptance summary appears.
 
-GitHub creates a new package privately. The owner must make only the personal
-distribution package public using its package settings, then rerun the workflow
-with `anonymous_checks=true`. There is no supported Packages REST API operation
-to change visibility. Public GitHub release assets provide direct image archive
-downloads independently of GHCR visibility.
+The current personal package is public; verify anonymous pulls rather than
+inferring package access from repository visibility. The workflow defaults to
+`anonymous_checks=true`. If package settings restrict a future publication, the
+owner must make only the personal distribution package public and rerun the
+anonymous checks. There is no supported Packages REST API operation to change
+visibility. Public GitHub release assets provide direct image archive downloads
+independently of GHCR visibility.
 
 Publishing can expose the image before subsequent consumer tests finish. Do not
 advertise a release as accepted if any probe fails or skips. Retain the failed

@@ -5,7 +5,7 @@ on:
       anonymous_checks:
         description: Require anonymous pulls (enable after making the GHCR package public)
         type: boolean
-        default: false
+        default: true
 permissions:
   contents: read
 concurrency:
