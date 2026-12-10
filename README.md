@@ -18,6 +18,20 @@ Install the skill into your project:
 npx skills add xgerman/cosmos-branching --skill native-cosmos-branching --agent github-copilot -y
 ```
 
+If the skills installer fails with `allowUnsafeFsMonitor`, use plain Git
+without changing your Git safety settings. From your project, with a new sibling
+directory named `cosmos-branching-skill`:
+
+```sh
+git clone --depth 1 https://github.com/xgerman/cosmos-branching.git ../cosmos-branching-skill
+mkdir -p .github/skills
+test ! -e .github/skills/native-cosmos-branching
+cp -R ../cosmos-branching-skill/.github/skills/native-cosmos-branching .github/skills/
+```
+
+For this installation, `SKILL_DIR` is your project's
+`.github/skills/native-cosmos-branching` directory.
+
 Ask your agent: **"Use native-cosmos-branching to pull the pinned image and run
 the REST and SDK sibling/follow-up checks. Do not build an image."**
 
@@ -37,7 +51,9 @@ docker pull ghcr.io/xgerman/cosmos-branching/appliance@sha256:2f0a174cb6d54fbc3d
 **No GitHub account or registry login is required:** this distribution package
 is public. Its immutable multiarchitecture index has been verified using empty
 registry credentials. The publishing workflow defaults to anonymous consumer
-checks; require a successful run before claiming full matrix acceptance.
+checks. The [anonymous acceptance run](https://github.com/xgerman/cosmos-branching/actions/runs/48598450433)
+passed REST and Python SDK probes on native amd64/arm64 with both Docker and
+rootful Podman. This does not claim Java/.NET SDK or Gateway V2 parity.
 If future package settings restrict downloads, inspect the
 [package visibility](https://github.com/users/xgerman/packages/container/cosmos-branching%2Fappliance/settings);
 repository visibility alone is not evidence that anonymous image pulls work.
