@@ -1,0 +1,155 @@
+name: Publish and verify appliance
+on:
+  workflow_dispatch:
+    inputs:
+      anonymous_checks:
+        description: Require anonymous pulls (enable after making the GHCR package public)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: publish-appliance
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.copy.outputs.image }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate release pins
+        id: pins
+        run: |
+          release=$(jq -er .release release.json)
+          archive=$(jq -er .archive release.json)
+          checksum=$(jq -er .archive_sha256 release.json)
+          digest=$(jq -er .image_digest release.json)
+          [[ "$release" =~ ^appliance-[a-f0-9]{12}$ ]]
+          test "$archive" = appliance.oci.tar
+          [[ "$checksum" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/appliance"
+          test "$(cat .github/skills/native-cosmos-branching/image.txt)" = "$image@$digest"
+          printf 'release=%s\nchecksum=%s\ndigest=%s\nimage=%s\n' \
+            "$release" "$checksum" "$digest" "$image" >> "$GITHUB_OUTPUT"
+      - name: Install registry-copy tool
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq skopeo
+      - name: Download and verify the approved release archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ steps.pins.outputs.release }}
+          CHECKSUM: ${{ steps.pins.outputs.checksum }}
+          DIGEST: ${{ steps.pins.outputs.digest }}
+        run: |
+          cd "$RUNNER_TEMP"
+          gh release download "$RELEASE" --repo "$GITHUB_REPOSITORY" --pattern appliance.oci.tar
+          printf '%s  appliance.oci.tar\n' "$CHECKSUM" | sha256sum --check
+          skopeo inspect --raw oci-archive:appliance.oci.tar > manifest.json
+          test "sha256:$(sha256sum manifest.json | cut -d ' ' -f1)" = "$DIGEST"
+      - name: Publish without rebuilding or changing manifest digests
+        id: copy
+        env:
+          TOKEN: ${{ github.token }}
+          IMAGE: ${{ steps.pins.outputs.image }}
+          DIGEST: ${{ steps.pins.outputs.digest }}
+        run: |
+          auth="$RUNNER_TEMP/publish-auth.json"
+          trap 'rm -f "$auth"' EXIT
+          printf '%s' "$TOKEN" | skopeo login --authfile "$auth" --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          tag="preview-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          skopeo copy --all --preserve-digests --authfile "$auth" \
+            --digestfile "$RUNNER_TEMP/published-digest" \
+            "oci-archive:$RUNNER_TEMP/appliance.oci.tar" "docker://$IMAGE:$tag"
+          test "$(cat "$RUNNER_TEMP/published-digest")" = "$DIGEST"
+          printf 'image=%s@%s\n' "$IMAGE" "$DIGEST" >> "$GITHUB_OUTPUT"
+          printf 'Published `%s@%s`; consumer acceptance is still pending.\n' "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+  consumer:
+    needs: publish
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        runtime: [docker, podman]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Ensure Podman is installed
+        if: matrix.runtime == 'podman'
+        run: |
+          command -v podman || { sudo apt-get update -qq && sudo apt-get install -y -qq podman; }
+      - name: Prepare isolated registry credentials
+        env:
+          TOKEN: ${{ github.token }}
+          ANONYMOUS: ${{ inputs.anonymous_checks }}
+          RUNTIME: ${{ matrix.runtime }}
+        run: |
+          mkdir "$RUNNER_TEMP/docker-auth"
+          printf '{"auths":{}}\n' > "$RUNNER_TEMP/registry-auth.json"
+          if [ "$ANONYMOUS" != true ]; then
+            printf '%s' "$TOKEN" | sudo env DOCKER_CONFIG="$RUNNER_TEMP/docker-auth" \
+              REGISTRY_AUTH_FILE="$RUNNER_TEMP/registry-auth.json" \
+              "$RUNTIME" login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          fi
+      - name: Install only the skill and exercise the published image
+        env:
+          IMAGE: ${{ needs.publish.outputs.image }}
+          RUNTIME: ${{ matrix.runtime }}
+        run: |
+          mkdir "$RUNNER_TEMP/consumer"
+          cp -R .github/skills/native-cosmos-branching "$RUNNER_TEMP/consumer/skill"
+          test "$(cat "$RUNNER_TEMP/consumer/skill/image.txt")" = "$IMAGE"
+          cd "$RUNNER_TEMP/consumer"
+          awk '/^```sh$/{p=1; next} /^```$/{p=0} p' skill/SKILL.md > quickstart.sh
+          test -s quickstart.sh
+          mkdir scratch
+          cd scratch
+          sudo env DOCKER_CONFIG="$RUNNER_TEMP/docker-auth" \
+            REGISTRY_AUTH_FILE="$RUNNER_TEMP/registry-auth.json" \
+            SKILL_DIR="$RUNNER_TEMP/consumer/skill" COSMOS_BRANCH_RUNTIME="$RUNTIME" \
+            bash -o pipefail ../quickstart.sh 2>&1 | tee "$RUNNER_TEMP/consumer/probes.log"
+          grep -Eq 'Ran [1-9][0-9]* tests? in ' "$RUNNER_TEMP/consumer/probes.log"
+          ! grep -q 'skipped=' "$RUNNER_TEMP/consumer/probes.log"
+          grep -F 'Nested appliance passed (' "$RUNNER_TEMP/consumer/probes.log"
+          printf '{"status":"passed","image":"%s","runtime":"%s","architecture":"%s"}\n' \
+            "$IMAGE" "$RUNTIME" "$(uname -m)" > "$RUNNER_TEMP/consumer/receipt.json"
+      - name: Preserve receipts and probe logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: consumer-${{ matrix.runner }}-${{ matrix.runtime }}
+          path: |
+            ${{ runner.temp }}/consumer/probes.log
+            ${{ runner.temp }}/consumer/receipt.json
+          if-no-files-found: warn
+      - name: Remove isolated registry credentials
+        if: always()
+        run: |
+          sudo rm -f "$RUNNER_TEMP/docker-auth/config.json" "$RUNNER_TEMP/registry-auth.json"
+  accepted:
+    needs: [publish, consumer]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Report only the accepted immutable image
+        env:
+          IMAGE: ${{ needs.publish.outputs.image }}
+          ANONYMOUS: ${{ inputs.anonymous_checks }}
+        run: |
+          printf 'Accepted image: `%s`\n\nNative amd64/arm64 Docker and rootful Podman REST/Python SDK probes passed.\n\nAnonymous GHCR checks: `%s`.\n' \
+            "$IMAGE" "$ANONYMOUS" >> "$GITHUB_STEP_SUMMARY"

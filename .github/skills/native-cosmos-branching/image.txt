@@ -1,0 +1,1 @@
+ghcr.io/xgerman/cosmos-branching/appliance@sha256:2f0a174cb6d54fbc3d7372844e571cd9fa6241b4a8a2b89ae6fc8155e069a3df

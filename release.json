@@ -1,0 +1,7 @@
+{
+  "release": "appliance-1022e5b40dab",
+  "archive": "appliance.oci.tar",
+  "archive_sha256": "3999a146261b1981958254024f9acb414ded98971229d13cc9765d6d165356ae",
+  "image_digest": "sha256:2f0a174cb6d54fbc3d7372844e571cd9fa6241b4a8a2b89ae6fc8155e069a3df",
+  "source_revision": "1022e5b40dab27783a8a85275c3108c76e6effd5"
+}
